@@ -162,7 +162,7 @@ function Row({ r, admin }: { r: WorkRequest; admin: boolean }) {
             </>
           ) : null}
         </div>
-        {r.note ? <p className="text-ink mt-1.5 text-[13px]">{r.note}</p> : null}
+        {r.note ? <p className="text-ink mt-1.5 text-[13px] whitespace-pre-line">{r.note}</p> : null}
         {err ? <p role="alert" className="text-stop mt-1.5 text-[12.5px]">{err}</p> : null}
       </div>
 

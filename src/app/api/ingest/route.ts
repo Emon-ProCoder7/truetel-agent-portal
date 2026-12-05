@@ -70,7 +70,7 @@ const Msg = z.discriminatedUnion("type", [
     id: z.string().uuid(),
     status: z.enum(["in_progress", "done"]),
     agent: z.enum(slugs).nullish(),
-    note: opt(400),
+    note: opt(1500),
   }),
 ]);
 
