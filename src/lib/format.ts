@@ -8,7 +8,7 @@ export const dayLabel = (d: Date | string) =>
 
 export function ago(d: string | null | undefined, now: number) {
   if (!now) return "";
-  if (!d) return "never";
+  if (!d || +new Date(d) <= 0) return "never";
   const s = Math.max(0, Math.round((now - +new Date(d)) / 1000));
   if (s < 45) return "just now";
   const m = Math.round(s / 60);
