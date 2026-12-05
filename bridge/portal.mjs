@@ -519,6 +519,29 @@ async function main() {
     console.log("Posted.");
     return;
   }
+  if (cmd === "link") {
+    // One-time sign-in link made with the service key; no email is sent.
+    // Key comes from the credentials file (cfg.supabase = its project name). Opens in the browser, never printed.
+    const email = (rest[0] || "").trim().toLowerCase();
+    if (!email.includes("@")) return console.log("Usage: link <email>");
+    const creds = JSON.parse(readFileSync(join(homedir(), ".agents", "credentials", "supabase-projects.json"), "utf8")).projects[cfg.supabase || ""];
+    if (!creds) return console.log("Set \"supabase\" in config.json to the project name in supabase-projects.json.");
+    const h = { apikey: creds.serviceRoleKey, authorization: `Bearer ${creds.serviceRoleKey}`, "content-type": "application/json" };
+    const m = await fetch(`${creds.url}/rest/v1/members?select=email&email=ilike.${encodeURIComponent(email)}`, { headers: h }).then((r) => r.json());
+    if (!Array.isArray(m) || !m.length) return console.log("That email is not on the team list.");
+    const r = await fetch(`${creds.url}/auth/v1/admin/generate_link`, { method: "POST", headers: h, body: JSON.stringify({ type: "magiclink", email }) });
+    const j = await r.json();
+    const hash = j.hashed_token || j.properties?.hashed_token;
+    if (!hash) return console.log("Couldn't make a link:", j.msg || j.error_description || r.status);
+    const link = `${cfg.url}/auth/callback?token_hash=${hash}&type=magiclink`;
+    if (rest.includes("--file")) {
+      const out = join(HOME, "sign-in-link.txt");
+      writeFileSync(out, `${link}\n`);
+      return console.log(`Saved to ${out} (one use, expires in 1 hour).`);
+    }
+    spawn("cmd", ["/c", "start", "", link], { detached: true, stdio: "ignore" }).unref();
+    return console.log("Opened a one-time sign-in link in your browser.");
+  }
   if (cmd === "inbox") {
     const res = await fetch(`${cfg.url}/api/bridge/inbox`, { headers: { authorization: `Bearer ${cfg.token}` }, signal: AbortSignal.timeout(8000) });
     const j = await res.json();
