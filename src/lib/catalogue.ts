@@ -16,6 +16,21 @@ export const SYSTEMS: SystemDef[] = [
 
 export const AGENTS: AgentDef[] = [
   {
+    slug: "monitor",
+    name: "Monitoring",
+    short: "MON",
+    role: "Watches Datto RMM, Autotask and n8n every 5 minutes and reports what changed. Plain code, no AI, no token cost.",
+    systems: ["datto", "autotask", "n8n"],
+    can: [
+      "Report new and cleared Datto alerts, with the client and device",
+      "Report servers going offline and coming back",
+      "Report new and closed Autotask tickets",
+      "Report automations that fail, or are switched on or off",
+    ],
+    asks: [],
+    never: ["Changes anything in any system", "Uses Claude or OpenAI", "Sends alert details, logs or usernames"],
+  },
+  {
     slug: "clinic-it",
     name: "Clinic IT",
     short: "IT",

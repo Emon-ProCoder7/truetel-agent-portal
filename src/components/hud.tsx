@@ -71,6 +71,8 @@ export function SystemsPanel() {
   const a = systems.autotask;
   const dm = d?.metrics ?? {};
   const am = a?.metrics ?? {};
+  const n = systems.n8n;
+  const nm = n?.metrics ?? {};
 
   return (
     <Panel title="Connected systems" meta="read-only">
@@ -110,6 +112,32 @@ export function SystemsPanel() {
             <Gauge value={am.open_tickets ?? 0} max={am.total_tickets ?? 0} label="Open tickets" />
             <Gauge value={am.new_today ?? 0} max={Math.max(am.new_today ?? 0, 10)} label="New today" tone="wait" />
           </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-[14px] font-semibold">n8n automations</h3>
+            <span className="font-mono text-[10.5px] tracking-[0.12em] uppercase"><LinkBadge sys={n} now={now} /></span>
+          </div>
+          <p className="text-ink-3 mt-0.5 text-[12px]">Synced {n ? ago(n.synced_at, now) : "never"}</p>
+          <div className="mt-3 flex justify-around">
+            <Gauge value={nm.active ?? 0} max={nm.total_flows ?? 0} label="Switched on" display={`${nm.active ?? 0}/${nm.total_flows ?? 0}`} />
+            <Gauge value={nm.failed_day ?? 0} max={Math.max(nm.failed_day ?? 0, 10)} label="Failed 24h" tone={(nm.failed_day ?? 0) > 0 ? "stop" : "signal"} />
+          </div>
+          {nm.workflows?.length ? (
+            <ul className="mt-3 space-y-1.5" aria-label="Recent automation runs">
+              {nm.workflows.slice(0, 6).map((w) => (
+                <li key={w.name} className="grid grid-cols-[10px_1fr_auto] items-center gap-2 text-[12px]">
+                  <span className={`size-1.5 ${w.status === "failed" ? "bg-stop" : "bg-live"}`} aria-hidden />
+                  <span className="text-ink-2 truncate" title={`${w.client}: ${w.name}`}>{w.name}</span>
+                  <span className={`tnum font-mono text-[11px] ${w.status === "failed" ? "text-stop" : "text-ink-3"}`}>
+                    {w.status === "failed" ? "failed " : ""}{ago(w.last, now)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {nm.runs_hour !== undefined ? <p className="text-ink-3 mt-2 font-mono text-[10.5px] tracking-[0.1em] uppercase">{nm.runs_hour} runs in the last hour</p> : null}
         </div>
       </div>
     </Panel>

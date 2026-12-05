@@ -20,6 +20,8 @@ const Msg = z.discriminatedUnion("type", [
     system: opt(30),
     request_id: z.string().uuid().nullish(),
     status: z.enum(["working", "waiting", "blocked", "idle"]).optional(),
+    at: z.string().datetime().nullish(), // when it really happened (e.g. alert time), up to 7 days back
+    quiet: z.boolean().optional(), // log it without changing the agent's status line
   }),
   z.object({
     type: z.literal("status"),
@@ -34,7 +36,7 @@ const Msg = z.discriminatedUnion("type", [
     systems: z
       .array(
         z.object({
-          id: z.enum(["datto", "autotask"]),
+          id: z.enum(["datto", "autotask", "n8n"]),
           connected: z.boolean(),
           metrics: z
             .object({
@@ -45,6 +47,14 @@ const Msg = z.discriminatedUnion("type", [
               open_tickets: z.number().int().nonnegative().optional(),
               total_tickets: z.number().int().nonnegative().optional(),
               new_today: z.number().int().nonnegative().optional(),
+              active: z.number().int().nonnegative().optional(),
+              total_flows: z.number().int().nonnegative().optional(),
+              runs_hour: z.number().int().nonnegative().optional(),
+              failed_day: z.number().int().nonnegative().optional(),
+              workflows: z
+                .array(z.object({ name: text(80), client: text(60), status: z.enum(["ok", "failed"]), last: z.string().datetime() }))
+                .max(12)
+                .optional(),
               sites: z
                 .array(z.object({ name: text(60), total: z.number().int().nonnegative(), online: z.number().int().nonnegative() }))
                 .max(50)
@@ -82,8 +92,10 @@ export async function POST(req: Request) {
 
   if (m.type === "event") {
     const status = m.status ?? (m.kind === "done" ? "idle" : m.kind === "step" ? "working" : m.kind);
-    await db.from("events").insert({ agent: m.agent, kind: m.kind, summary: m.summary, client: m.client ?? null, system: m.system ?? null, request_id: m.request_id ?? null });
-    await db.from("agent_status").upsert({ slug: m.agent, status, summary: m.summary, client: m.client ?? null, updated_at: now });
+    const t = m.at ? Date.parse(m.at) : NaN;
+    const at = Number.isFinite(t) && t <= Date.now() && t > Date.now() - 7 * 864e5 ? new Date(t).toISOString() : now;
+    await db.from("events").insert({ agent: m.agent, kind: m.kind, summary: m.summary, client: m.client ?? null, system: m.system ?? null, request_id: m.request_id ?? null, at });
+    if (!m.quiet) await db.from("agent_status").upsert({ slug: m.agent, status, summary: m.summary, client: m.client ?? null, updated_at: now });
   } else if (m.type === "status") {
     await db.from("agent_status").upsert({ slug: m.agent, status: m.status, summary: m.summary, client: m.client ?? null, updated_at: now });
   } else if (m.type === "systems") {

@@ -11,7 +11,7 @@
 //   node portal.mjs take <requestId> <agent>     mark a request in progress
 //   node portal.mjs done <requestId> <agent> ["note"]
 //   node portal.mjs hook                         Claude Code hook (reads hook JSON on stdin)
-//   node portal.mjs sync                         push live counts from Datto RMM and Autotask (read-only)
+//   node portal.mjs sync                         push live counts and real changes from Datto RMM, Autotask and n8n (read-only)
 //   node portal.mjs watch [minutes]              sync every few minutes (default 5) until stopped
 
 import { execFile, spawn } from "node:child_process";
@@ -177,15 +177,33 @@ function dattoCounts() {
       const sites = (await tool("list_sites", { max: 250 })).data;
       const rows = (Array.isArray(sites) ? sites : sites.sites ?? []).filter((x) => x.devices?.total > 0);
       let alerts = 0;
+      const alertList = [];
       let cursor;
       for (let page = 0; page < 10; page++) {
         const a = await tool("list_alerts", { status: "open", account_wide: true, max: 250, ...(cursor ? { cursor } : {}) });
         alerts += a.count ?? 0;
+        for (const x of Array.isArray(a.data) ? a.data : []) {
+          if (x.muted) continue;
+          // Only the device, site and alert type leave this PC. Diagnostics text is never read out.
+          alertList.push({ uid: x.alertUid, device: x.source?.device_name, site: String(x.source?.site_name ?? "").trim(), type: x.monitor_type, priority: x.priority, ts: x.timestamp });
+        }
         cursor = a.nextCursor ?? a.data?.nextCursor;
         if (!cursor) break;
       }
+      // Servers only: workstations go on and off all day.
+      const servers = [];
+      for (const site of rows) {
+        const uid = site.uid ?? site.siteUid ?? site.site_uid;
+        if (!uid) continue;
+        const d = await tool("list_devices", { site_uid: uid, max: 250 }).catch(() => null);
+        for (const x of Array.isArray(d?.data) ? d.data : []) {
+          if (/server/i.test(x.operatingSystem ?? "")) servers.push({ uid: x.device_uid, name: x.hostname, site: String(site.name).trim(), online: !!x.online });
+        }
+      }
       const sum = (k) => rows.reduce((t, x) => t + (x.devices?.[k] ?? 0), 0);
       resolve({
+        alertList,
+        servers,
         devices: sum("total"),
         online: sum("online"),
         offline: sum("offline"),
@@ -204,7 +222,7 @@ function dattoCounts() {
   });
 }
 
-async function autotaskCounts() {
+async function autotaskCounts(since) {
   const helper = join(homedir(), ".agents", "tools", "kaseya-mcp", "AUTOTASK", "autotask-auth-0.1.0.ps1");
   const raw = await new Promise((res, rej) =>
     execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, "headers", "-Profile", "default"], { timeout: 30_000 }, (e, out) =>
@@ -244,17 +262,216 @@ async function autotaskCounts() {
     count([{ field: "status", operator: "ne", value: "5" }]),
     count([{ field: "createDate", operator: "gte", value: start.toISOString() }]),
   ]);
-  return { total_tickets, open_tickets, new_today };
+  const query = async (field) => {
+    const r = await rpc("tools/call", {
+      name: "query_entity",
+      arguments: { entity: "Tickets", filters: [{ field, operator: "gte", value: since.toISOString() }], fields: ["id", "ticketNumber", "title", "companyID", "priority", "createDate", "completedDate"], limit: 50 },
+    });
+    try {
+      return JSON.parse(r.result?.content?.[0]?.text ?? "{}").items ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const opened = await query("createDate");
+  const closed = await query("completedDate");
+  return { total_tickets, open_tickets, new_today, opened, closed };
 }
 
+// ---------- n8n: read-only, Truetel and Truetel-client workflows only ----------
+
+// The n8n address and which workflows to include live in the local config.json (never in this repo):
+//   "n8n": { "url": "https://your-n8n", "include": [["^Client A", "Client A"], ["^Truetel", "Truetel"]] }
+// Each rule is a workflow-name pattern and the client it belongs to. Anything else is ignored.
+const N8N_DEFAULT = { url: "", include: [] };
+
+function n8nKey(url) {
+  const j = JSON.parse(readFileSync(join(homedir(), ".agents", "credentials", "n8n-instances.json"), "utf8"));
+  const v = (j.instances ?? j)[url];
+  const key = v?.apiKey ?? v?.key ?? v?.api_key;
+  if (!key) throw new Error("no n8n key saved for " + url);
+  return key;
+}
+
+async function n8nRead(cfg) {
+  const conf = { ...N8N_DEFAULT, ...(cfg.n8n ?? {}) };
+  if (!conf.url || !conf.include.length) throw new Error("n8n not set up in config.json");
+  const key = n8nKey(conf.url);
+  const get = async (path) => {
+    const r = await fetch(conf.url + "/api/v1/" + path, { headers: { "X-N8N-API-KEY": key }, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error("n8n said " + r.status);
+    return r.json();
+  };
+  const rules = conf.include.map(([re, client]) => [new RegExp(re, "i"), client]);
+  const clientOf = (name) => rules.find(([re]) => re.test(name))?.[1] ?? null;
+  const flows = {};
+  for (const w of (await get("workflows?limit=250")).data ?? []) {
+    const client = clientOf(w.name);
+    if (client) flows[w.id] = { name: String(w.name).replace(/^[^-·—:|]{2,30}\s[-·—:|]\s*/, "").slice(0, 80), client, active: !!w.active };
+  }
+  const now = Date.now();
+  const runs = [];
+  let cursor = "";
+  for (let page = 0; page < 6; page++) {
+    const r = await get("executions?limit=250" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+    for (const x of r.data ?? []) if (flows[x.workflowId]) runs.push({ id: String(x.id), wf: x.workflowId, status: x.status, at: x.startedAt });
+    cursor = r.nextCursor;
+    const last = r.data?.[r.data.length - 1];
+    if (!cursor || !last || now - Date.parse(last.startedAt) > 3600_000) break;
+  }
+  const errors = [];
+  cursor = "";
+  for (let page = 0; page < 4; page++) {
+    const r = await get("executions?status=error&limit=250" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+    for (const x of r.data ?? []) if (flows[x.workflowId] && now - Date.parse(x.startedAt) < 864e5) errors.push({ id: String(x.id), wf: x.workflowId, at: x.startedAt });
+    cursor = r.nextCursor;
+    const last = r.data?.[r.data.length - 1];
+    if (!cursor || !last || now - Date.parse(last.startedAt) > 864e5) break;
+  }
+  const latest = new Map();
+  for (const x of [...runs, ...errors.map((e) => ({ ...e, status: "error" }))]) {
+    const p = latest.get(x.wf);
+    if (!p || Date.parse(x.at) > Date.parse(p.at)) latest.set(x.wf, x);
+  }
+  const ids = Object.keys(flows);
+  return {
+    flows,
+    errors,
+    metrics: {
+      active: ids.filter((i) => flows[i].active).length,
+      total_flows: ids.length,
+      runs_hour: runs.filter((x) => now - Date.parse(x.at) < 3600_000).length,
+      failed_day: errors.length,
+      workflows: [...latest.entries()]
+        .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+        .slice(0, 8)
+        .map(([wf, x]) => ({ name: flows[wf].name, client: flows[wf].client, status: x.status === "error" ? "failed" : "ok", last: new Date(x.at).toISOString() })),
+    },
+  };
+}
+
+// ---------- sync: counts for the panels, plus a feed line for every real change ----------
+
+const ALERT_WORDS = {
+  eventlog_ctx: "Windows logged an error",
+  online_status_ctx: "went offline",
+  perf_disk_usage_ctx: "disk is nearly full",
+  comp_script_ctx: "a health check failed",
+  antivirus_ctx: "antivirus problem",
+  patch_ctx: "updates failed to install",
+  service_status_ctx: "a Windows service stopped",
+  perf_resource_usage_ctx: "running slow (high CPU or memory)",
+  process_status_ctx: "a program stopped running",
+  ransomware_ctx: "possible ransomware activity",
+  backup_management_ctx: "backup problem",
+};
+const alertWords = (t) => ALERT_WORDS[t] ?? `${String(t ?? "monitor").replace(/_ctx$/, "").replace(/_/g, " ")} alert`;
+const clean = (t) =>
+  String(t ?? "")
+    .replace(/^((re|fw|fwd)\s*:\s*)+/i, "")
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    .replace(/\+?\d[\d ]{7,}\d/g, "[number]")
+    .trim()
+    .slice(0, 150);
+const companyName = (c) => {
+  const n = String(c?.name ?? "").trim();
+  return /^truetel/i.test(n) ? "Truetel" : n.slice(0, 60) || null;
+};
+
 async function sync(cfg) {
-  const want = { datto: true, autotask: true, ...(cfg.sync ?? {}) };
-  const jobs = [];
-  if (want.datto) jobs.push(dattoCounts().then((metrics) => ({ id: "datto", connected: true, metrics }), (e) => ({ id: "datto", connected: false, metrics: {}, err: e.message })));
-  if (want.autotask) jobs.push(autotaskCounts().then((metrics) => ({ id: "autotask", connected: true, metrics }), (e) => ({ id: "autotask", connected: false, metrics: {}, err: e.message })));
-  const systems = await Promise.all(jobs);
+  const want = { datto: true, autotask: true, n8n: true, ...(cfg.sync ?? {}) };
+  const st = readState("monitor");
+  const first = !st.seeded;
+  const now = Date.now();
+  const since = new Date(first ? now - 6 * 3600_000 : (st.at ?? now - 10 * 60_000) - 60_000);
+  const events = [];
+  const ev = (e) => events.push({ type: "event", agent: "monitor", quiet: true, ...e });
+
+  const [d, a, n] = await Promise.all([
+    want.datto ? dattoCounts().then((v) => ({ ok: true, v }), (e) => ({ ok: false, err: e.message })) : null,
+    want.autotask ? autotaskCounts(since).then((v) => ({ ok: true, v }), (e) => ({ ok: false, err: e.message })) : null,
+    want.n8n ? n8nRead(cfg).then((v) => ({ ok: true, v }), (e) => ({ ok: false, err: e.message })) : null,
+  ]);
+  const systems = [];
+  const next = { seeded: true, at: now, alerts: st.alerts ?? [], servers: st.servers ?? {}, tickets: st.tickets ?? [], errs: st.errs ?? [], active: st.active ?? {} };
+
+  if (d) {
+    systems.push({ id: "datto", connected: d.ok, metrics: d.ok ? (({ alertList, servers, ...m }) => m)(d.v) : {}, err: d.err });
+    if (d.ok) {
+      const prev = new Set(st.alerts ?? []);
+      const nowIds = new Set(d.v.alertList.map((x) => x.uid));
+      const fresh = d.v.alertList.filter((x) => !prev.has(x.uid) && (!first || now - x.ts < 48 * 3600_000)).sort((x, y) => x.ts - y.ts);
+      // One line per device and alert type, so a noisy server reads as one problem, not ten.
+      const groups = new Map();
+      for (const x of fresh) {
+        const k = x.device + "|" + x.type;
+        const g = groups.get(k) ?? { ...x, n: 0, high: false };
+        g.n++;
+        g.high ||= /high|critical/i.test(x.priority);
+        g.ts = Math.max(g.ts, x.ts);
+        groups.set(k, g);
+      }
+      for (const g of [...groups.values()].slice(-10))
+        ev({ kind: g.high ? "blocked" : "waiting", summary: `${g.device}: ${alertWords(g.type)}${g.n > 1 ? ` (${g.n} new alerts)` : ""}`, client: g.site, system: "datto", at: new Date(g.ts).toISOString() });
+      if (!first) {
+        const gone = (st.alertInfo ?? []).filter((x) => !nowIds.has(x.uid));
+        for (const x of gone.slice(0, 10)) ev({ kind: "done", summary: `${x.device}: alert cleared (${alertWords(x.type)})`, client: x.site, system: "datto" });
+        for (const s of d.v.servers) {
+          const was = st.servers?.[s.uid];
+          if (was === true && !s.online) ev({ kind: "blocked", summary: `Server ${s.name} went offline`, client: s.site, system: "datto" });
+          if (was === false && s.online) ev({ kind: "done", summary: `Server ${s.name} is back online`, client: s.site, system: "datto" });
+        }
+      }
+      next.alerts = [...nowIds];
+      next.alertInfo = d.v.alertList.map(({ uid, device, site, type }) => ({ uid, device, site, type }));
+      next.servers = Object.fromEntries(d.v.servers.map((s) => [s.uid, s.online]));
+    }
+  }
+
+  if (a) {
+    systems.push({ id: "autotask", connected: a.ok, metrics: a.ok ? (({ opened, closed, ...m }) => m)(a.v) : {}, err: a.err });
+    if (a.ok) {
+      const seen = new Set(st.tickets ?? []);
+      for (const t of a.v.opened.filter((t) => !seen.has("o" + t.id)).slice(-10))
+        ev({ kind: "waiting", summary: `New ticket: ${clean(t.title)}`, client: companyName(t.companyID), system: "autotask", at: t.createDate });
+      for (const t of a.v.closed.filter((t) => !seen.has("c" + t.id)).slice(-10))
+        ev({ kind: "done", summary: `Ticket closed: ${clean(t.title)}`, client: companyName(t.companyID), system: "autotask", at: t.completedDate });
+      next.tickets = [...seen, ...a.v.opened.map((t) => "o" + t.id), ...a.v.closed.map((t) => "c" + t.id)].slice(-400);
+    }
+  }
+
+  if (n) {
+    systems.push({ id: "n8n", connected: n.ok, metrics: n.ok ? n.v.metrics : {}, err: n.err });
+    if (n.ok) {
+      const seen = new Set(st.errs ?? []);
+      const byFlow = new Map();
+      for (const e of n.v.errors.filter((e) => !seen.has(e.id) && (!first || now - Date.parse(e.at) < 6 * 3600_000))) {
+        const p = byFlow.get(e.wf);
+        byFlow.set(e.wf, { n: (p?.n ?? 0) + 1, at: p && Date.parse(p.at) > Date.parse(e.at) ? p.at : e.at });
+      }
+      for (const [wf, x] of byFlow) {
+        const f = n.v.flows[wf];
+        ev({ kind: "blocked", summary: `Automation failed${x.n > 1 ? ` ${x.n} times` : ""}: ${f.name}`, client: f.client, system: "n8n", at: new Date(x.at).toISOString() });
+      }
+      if (!first)
+        for (const [id, f] of Object.entries(n.v.flows)) {
+          const was = st.active?.[id];
+          if (was === true && !f.active) ev({ kind: "waiting", summary: `Automation switched off: ${f.name}`, client: f.client, system: "n8n" });
+          if (was === false && f.active) ev({ kind: "done", summary: `Automation switched on: ${f.name}`, client: f.client, system: "n8n" });
+        }
+      next.errs = [...seen, ...n.v.errors.map((e) => e.id)].slice(-500);
+      next.active = Object.fromEntries(Object.entries(n.v.flows).map(([id, f]) => [id, f.active]));
+    }
+  }
+
   await post(cfg, { type: "systems", systems: systems.map(({ err, ...s }) => s) }, 10_000);
-  return systems;
+  events.sort((x, y) => Date.parse(x.at ?? 0) - Date.parse(y.at ?? 0));
+  for (const e of events) await post(cfg, e).catch(() => {});
+  const dm = d?.ok ? d.v : {};
+  const parts = [dm.devices != null && `${dm.devices} devices`, dm.alerts != null && `${dm.alerts} alerts`, a?.ok && `${a.v.open_tickets} open tickets`, n?.ok && `${n.v.metrics.active} automations`].filter(Boolean);
+  await post(cfg, { type: "status", agent: "monitor", status: "working", summary: `Watching ${parts.join(", ")}. ${events.length ? `${events.length} change${events.length > 1 ? "s" : ""} this check.` : "No changes this check."}` });
+  writeState("monitor", next);
+  return systems.map((s) => ({ ...s, events: events.length }));
 }
 
 // ---------- commands ----------

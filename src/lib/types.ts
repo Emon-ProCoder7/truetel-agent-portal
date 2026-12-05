@@ -65,6 +65,13 @@ export interface SiteCount {
   online: number;
 }
 
+export interface FlowStatus {
+  name: string;
+  client: string;
+  status: "ok" | "failed";
+  last: string;
+}
+
 export interface SystemLive {
   id: string;
   connected: boolean;
@@ -77,6 +84,11 @@ export interface SystemLive {
     open_tickets?: number;
     total_tickets?: number;
     new_today?: number;
+    active?: number;
+    total_flows?: number;
+    runs_hour?: number;
+    failed_day?: number;
+    workflows?: FlowStatus[];
   };
   synced_at: string;
 }

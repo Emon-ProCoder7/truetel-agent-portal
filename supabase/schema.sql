@@ -132,3 +132,15 @@ grant select on public.requests_public to anon;
 -- insert into public.members (email, name, role) values
 --   ('you@truetel.com.au', 'Your name', 'admin'),
 --   ('teammate@truetel.com.au', 'Teammate', 'member');
+
+-- Auto-clean so the free database never fills up. Runs every night at 3am Melbourne (16:00 UTC).
+-- Keeps 30 days of activity and 180 days of finished requests. Open requests are never touched.
+create extension if not exists pg_cron;
+create or replace function public.cleanup_old_data() returns void
+language sql security definer set search_path = public as $$
+  delete from public.events where at < now() - interval '30 days';
+  delete from public.requests where status in ('done', 'declined') and updated_at < now() - interval '180 days';
+  delete from cron.job_run_details where end_time < now() - interval '7 days';
+$$;
+select cron.unschedule(jobid) from cron.job where jobname = 'portal-cleanup';
+select cron.schedule('portal-cleanup', '0 16 * * *', 'select public.cleanup_old_data()');
