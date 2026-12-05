@@ -9,8 +9,7 @@ export const SYSTEMS: SystemDef[] = [
   { id: "m365", name: "Microsoft 365" },
   { id: "vodia", name: "Vodia PBX" },
   { id: "n8n", name: "n8n" },
-  { id: "ghl", name: "GoHighLevel" },
-  { id: "zoho", name: "Zoho" },
+  { id: "ghl", name: "GoHighLevel" }, // Truetel's own sub-account only, never client sub-accounts
   { id: "github", name: "GitHub" },
   { id: "vercel", name: "Vercel" },
 ];
@@ -73,8 +72,8 @@ export const AGENTS: AgentDef[] = [
     slug: "crm",
     name: "CRM and outreach",
     short: "CRM",
-    role: "Contacts, pipelines and outreach drafts across GoHighLevel and Zoho.",
-    systems: ["ghl", "zoho"],
+    role: "Contacts, pipelines and outreach drafts in Truetel's own GoHighLevel.",
+    systems: ["ghl"],
     can: [
       "Clean and merge contacts",
       "Build the daily call list",

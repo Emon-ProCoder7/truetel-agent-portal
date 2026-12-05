@@ -45,7 +45,7 @@ export const DEMO_STREAM: { agent: string; summary: string; client: string; syst
   { agent: "telephony", summary: "Compared park key settings with a working handset", client: "Manufacturer", system: "vodia" },
   { agent: "clinic-it", summary: "Checked the reception PC: still offline", client: "Clinic A", system: "datto", kind: "waiting" },
   { agent: "automation", summary: "Saved call notes to the contact in GoHighLevel", client: "Truetel", system: "ghl" },
-  { agent: "crm", summary: "Merged 3 duplicate contacts", client: "Truetel", system: "zoho" },
+  { agent: "crm", summary: "Merged 3 duplicate contacts", client: "Truetel", system: "ghl" },
   { agent: "telephony", summary: "Park keys confirmed on handset 2", client: "Manufacturer", system: "vodia", kind: "done" },
   { agent: "clinic-it", summary: "Patch status read for 11 clinic PCs", client: "Clinic B", system: "datto" },
   { agent: "clinic-it", summary: "Ticket note drafted for the printer job", client: "Clinic A", system: "autotask" },

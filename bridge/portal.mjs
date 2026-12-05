@@ -72,7 +72,6 @@ function describe(tool, input) {
     if (/vodia|\/rest\/system|\/rest\/domain/.test(cmd)) return { system: "vodia", summary: "Working on the phone system" };
     if (/n8n|rcld\.app/.test(cmd)) return { system: "n8n", summary: "Working on an automation workflow" };
     if (/leadconnectorhq|gohighlevel|\bghl\b/.test(cmd)) return { system: "ghl", summary: "Working in GoHighLevel" };
-    if (/zoho/.test(cmd)) return { system: "zoho", summary: "Working in Zoho" };
     if (/\bvercel\b/.test(cmd)) return { system: "vercel", summary: "Deploying a preview" };
     if (/\bgit\b/.test(cmd)) return { system: "github", summary: "Saving work to GitHub" };
     if (/\b(npm|npx|next|tsc)\b/.test(cmd)) return { system: null, summary: "Building and testing" };
