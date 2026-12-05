@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useId, useState, type FormEvent } from "react";
 import { AGENTS, agentBySlug } from "@/lib/catalogue";
 import { ago } from "@/lib/format";
@@ -239,7 +241,13 @@ export function RequestsView() {
           Ask for a check, a report or a fix. {admin ? "You approve each one and pick the agent." : "It starts once it's approved, and you can follow it here and on the Live page."}
         </p>
       </header>
-      <Composer />
+      {me ? (
+        <Composer />
+      ) : (
+        <p className="border-rule bg-panel text-ink-2 rounded-[6px] border px-5 py-4 text-[14px]">
+          <Link href="/login" className="text-signal hover:underline">Sign in</Link> to ask the agents for work.
+        </p>
+      )}
       <Group title="Needs approval" rows={sorted.filter((r) => r.status === "new")} admin={admin} empty="Nothing waiting." />
       <Group title="In the works" rows={sorted.filter((r) => r.status === "approved" || r.status === "in_progress")} admin={admin} empty="No approved requests right now." />
       <Group title="Finished" rows={sorted.filter((r) => r.status === "done" || r.status === "declined").slice(0, 20)} admin={admin} empty="Finished requests show up here." />

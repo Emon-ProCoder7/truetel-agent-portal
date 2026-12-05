@@ -95,7 +95,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         sb.from("members").select("email,name,role").ilike("email", email).maybeSingle(),
         sb.from("agent_status").select("*"),
         sb.from("events").select("*").order("at", { ascending: false }).limit(MAX_EVENTS),
-        sb.from("requests").select("*").order("created_at", { ascending: false }).limit(200),
+        email
+          ? sb.from("requests").select("*").order("created_at", { ascending: false }).limit(200)
+          : sb.from("requests_public").select("*").order("created_at", { ascending: false }).limit(200),
         sb.from("bridge").select("last_seen,label").eq("id", 1).maybeSingle(),
         sb.from("system_status").select("*"),
       ]);

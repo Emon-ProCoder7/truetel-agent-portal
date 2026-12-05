@@ -107,6 +107,27 @@ do $$ begin
   alter publication supabase_realtime add table public.events, public.agent_status, public.requests, public.bridge, public.system_status;
 exception when duplicate_object then null; end $$;
 
+-- Open viewing window: anyone with the link can VIEW (not change) until this time.
+-- After it, only signed-in team members see anything. Move or remove the date to change it.
+create or replace function public.open_view() returns boolean
+language sql stable as $$ select now() < timestamptz '2026-12-06 10:00 Asia/Dhaka' $$;
+
+drop policy if exists "open view status" on public.agent_status;
+create policy "open view status" on public.agent_status for select to anon using (public.open_view());
+drop policy if exists "open view events" on public.events;
+create policy "open view events" on public.events for select to anon using (public.open_view());
+drop policy if exists "open view bridge" on public.bridge;
+create policy "open view bridge" on public.bridge for select to anon using (public.open_view());
+drop policy if exists "open view systems" on public.system_status;
+create policy "open view systems" on public.system_status for select to anon using (public.open_view());
+
+-- Requests for open viewing, without the requester's email.
+create or replace view public.requests_public as
+  select id, title, details, client, urgency, status, null::text as requested_by, requested_name, agent, note, created_at, updated_at
+  from public.requests where public.open_view();
+revoke all on public.requests_public from public, authenticated;
+grant select on public.requests_public to anon;
+
 -- Add the team (edit these, then run). The first row should be the engineer who runs the agents.
 -- insert into public.members (email, name, role) values
 --   ('you@truetel.com.au', 'Your name', 'admin'),

@@ -79,6 +79,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <button onClick={signOut} className="text-ink-3 hover:text-ink font-mono text-[11px] tracking-[0.12em] uppercase" title={me.email}>
                 Sign out
               </button>
+            ) : !demo ? (
+              <Link href="/login" className="text-ink-3 hover:text-ink font-mono text-[11px] tracking-[0.12em] uppercase">
+                Sign in
+              </Link>
             ) : null}
           </div>
         </div>
