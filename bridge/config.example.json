@@ -1,0 +1,10 @@
+{
+  "url": "https://YOUR-PORTAL.vercel.app",
+  "token": "PASTE THE SAME BRIDGE_TOKEN YOU SET IN VERCEL",
+  "label": "Engineer's PC",
+  "projects": [
+    { "match": "clinic-it-work", "agent": "clinic-it", "client": "Clinics" },
+    { "match": "automation-work", "agent": "automation", "client": "Truetel" },
+    { "match": "website-work", "agent": "web", "client": "Truetel" }
+  ]
+}
