@@ -176,7 +176,7 @@ function Row({ r, admin }: { r: WorkRequest; admin: boolean }) {
             className="border-rule bg-panel focus:border-signal h-8 rounded-[6px] border px-2 text-[13px] outline-none"
           >
             <option value="">Pick an agent</option>
-            {AGENTS.map((a) => (
+            {AGENTS.filter((a) => a.asks.length > 0).map((a) => (
               <option key={a.slug} value={a.slug}>{a.name}</option>
             ))}
           </select>
